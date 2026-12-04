@@ -140,3 +140,7 @@ Deadlines bound HTTP work and prevent subsequent requests. They are cooperative:
 ## License
 
 MIT
+
+## Implementation guide
+
+See the [implementation guide](docs/PROJECT_GUIDE.md) for repository scope, local evaluation, code responsibilities, and verification expectations.
