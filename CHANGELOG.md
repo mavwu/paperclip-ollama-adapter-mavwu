@@ -1,6 +1,13 @@
 # Release notes
 
-## 2.0.0 — local release candidate, 6 November 2026
+## 2.1.0-rc.1 — 23 December 2026 (unpublished)
+
+- Add an opt-in bounded Paperclip agent tool loop, authenticated task/org reads, company skill selection and read-only managed instructions, including AGENTS.md and scoped references.
+- Add experimental approved hire requests, child delegation and task review submission behind the existing verified durable-storage gate. Writes remain disabled by default; no automatic approval or done transition.
+- Pin adapter-utils 2026.1221.0, verify 536 deterministic tests and the actual pinned core skill documents, and check clean consumer imports. Real Ollama model and live Paperclip integration remain release gates.
+- See [agent mode](docs/paperclip-agent-mode.md). The prior published npm `latest` version remains 2.0.0 until a separate release is approved.
+
+## 2.0.0 — release preparation, 6 November 2026 (published to npm)
 
 This version is prepared for independent review and has not been published. The registry's latest release at preparation time is 1.0.10, published 28 June 2026. The comparison below uses that downloaded npm artifact, whose recorded source revision is `c46df60c9c54502ae427f955740c9a8d474562a7`, rather than assuming the package matches a local Git tag. Candidate source baseline: `ae810311fc6f6eee761a5317d239ce1842a1ba13`. No runtime feature is added by release preparation; the existing safety work is being documented and packaged.
 

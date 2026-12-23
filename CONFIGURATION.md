@@ -4,14 +4,17 @@ The adapter calls Ollama's OpenAI-compatible chat-completions endpoint. Configur
 
 ## Release support and rollout
 
-This reference describes the local 2.0.0 candidate. Read [migration and release notes](CHANGELOG.md) before replacing 1.0.10. Supported runtime: Node `>=24.11.1 <25`; Windows Node 24.11.1 is the fully verified environment. This range replaces the unverified Node >=18 declaration and covers both the fully tested runtime and the Node >=24.11.0 requirement of adapter-utils 2026.1023.0 resolved by a fresh npm install. The older source lockfile still resolves adapter-utils 2026.609.0; Node 18 probes apply only to that older graph.
+This reference describes the 2.1.0-rc.1 candidate, building on the published 2.0.0 inference release. Read [migration and release notes](CHANGELOG.md) before replacing 1.0.10. Supported runtime: Node `>=24.11.1 <25`; Windows Node 24.11.1 is the fully verified environment. This range replaces the unverified Node >=18 declaration and covers both the fully tested runtime and the Node >=24.11.0 requirement of adapter-utils 2026.1023.0 resolved by a fresh npm install. The older source lockfile still resolves adapter-utils 2026.609.0; Node 18 probes apply only to that older graph.
 
 The [real inference smoke](docs/phase-2-live-inference-smoke.md) passed with `qwen2.5-coder:1.5b`. Keep `DELEGATION_STORAGE=disabled` for production: the [server integration findings](docs/phase-1-integration-findings-and-phase-2-poc.md) confirmed a non-atomic ownership check/create race and PostgreSQL document-creation deadlocks in the exercised build. Adapter-side rechecks and automatic write retries cannot establish safe ownership. Fix and validate the intended server revision, reconcile prior attempts and independently validate the full host lifecycle before reconsidering delegation. The storage setting is a technical capability, not rollout approval.
 
 ## Fields
 
+The historical outcome and action details below describe the default inference mode. The optional experimental agent mode is documented in [agent mode](docs/paperclip-agent-mode.md); it extends the tool and skill contracts without changing default behavior.
+
 | Variable | camelCase | Default |
 | --- | --- | --- |
+| `EXECUTION_MODE` | `executionMode` | `inference` (`paperclip_agent` opts into bounded tools) |
 | `BASE_URL` | `baseUrl` | `http://localhost:11434/v1` |
 | `API_KEY` | `apiKey` | `ollama` |
 | `MODEL` | `model` | `qwen2.5-coder:1.5b` |
@@ -66,7 +69,7 @@ Credential discovery uses the explicit credential classes in `src/server/diagnos
 
 ## Integration contract and compatibility
 
-The baseline dependency remains `@paperclipai/adapter-utils` **2026.609.0**, unchanged by this batch. Its `AdapterExecutionContext` provides `config` and separate `authToken`; no `runtime.env` or task-provided authentication contract is assumed. In the official source, the host resolves environment/secrets before passing `runtimeConfig` as `config`, and built-in adapters read `config.env`. The host mints the local run JWT when `supportsLocalAgentJwt` applies. Trust in `config`/`config.env` therefore depends on the host's configuration and secret-access controls; adapters cannot independently attest who authored those settings.
+The historical inference baseline used `@paperclipai/adapter-utils` **2026.609.0**. The experimental agent mode pins **2026.1221.0** to use the official current wake-rendering and skill context contracts. Its `AdapterExecutionContext` provides `config` and separate `authToken`; no `runtime.env` or task-provided authentication contract is assumed. In the official source, the host resolves environment/secrets before passing `runtimeConfig` as `config`, and built-in adapters read `config.env`. The host mints the local run JWT when `supportsLocalAgentJwt` applies. Trust in `config`/`config.env` therefore depends on the host's configuration and secret-access controls; adapters cannot independently attest who authored those settings.
 
 Source references inspected before implementation:
 
@@ -175,7 +178,7 @@ For explicit delegation, one JSON plan is requested using only that original req
 
 Matching is case-insensitive and exact after trimming the requested name. A unique exact name takes precedence over role/title matches; duplicate names or multiple role/title matches are rejected. Substring matching is not used. The selected agent must differ from the executing agent and have status `idle`, `active` or `running`. Paused, pending approval, terminated, error, missing and unknown states are rejected. A running agent remains eligible because assignment does not itself guarantee immediate execution or limit concurrency; Paperclip governs admission and scheduling.
 
-No agent is created by a hiring prompt. Hiring permissions, agent configurations, approval requests and approval continuation are not implemented. Disabling actions leaves generic text inference available; explicit supported organizational reads/delegation fail instead of being simulated through chat.
+In default inference mode no agent is created by a hiring prompt. Experimental agent-mode hiring uses the official authenticated hire route only under the documented durable-storage opt-in; approval remains host-owned. Disabling actions leaves generic text inference available; explicit supported organizational reads/delegation fail instead of being simulated through chat.
 
 ## Request and response validation
 

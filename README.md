@@ -1,12 +1,12 @@
 # Paperclip Ollama Adapter
 
-External Paperclip adapter for text inference through Ollama's OpenAI-compatible API, with limited follow-up task creation.
+External Paperclip adapter for Ollama text inference and experimental structured Paperclip agent tools.
 
 Package: `paperclip-ollama-adapter-mavwu` · Adapter type: `ollama_local`
 
 ## Release candidate and verified scope
 
-Version **2.0.0** is an inference-focused major release candidate. See [release notes and migration from 1.0.10](CHANGELOG.md). It is prepared locally for review; it has not been published. Until publication, install the reviewed local tarball or a built checkout. An npm request for `@2.0.0` will not work yet.
+Version **2.1.0-rc.1** is an unpublished release candidate with experimental Paperclip agent mode. The npm registry currently has **2.0.0** as its latest published release. See [release notes and migration](CHANGELOG.md). Until publication, install this candidate from the built checkout or reviewed local tarball.
 
 A real Mavwu → Ollama → Mavwu text-inference run passed on 6 November 2026 with `qwen2.5-coder:1.5b`, Ollama 0.32.5 and Node 24.11.1. The provider returned HTTP 200, final content `42` and 67 input / 3 output tokens; the adapter returned the same text with `success: true`, `stopReason: "response_received"` and `workflowCompleted: false`. One observed run took 5.394 seconds excluding model preload; this is a smoke-test observation, not a performance guarantee. Live cancellation and request/overall-deadline checks also passed. The [public smoke-test report](docs/phase-2-live-inference-smoke.md) records the scope and limits.
 
@@ -14,7 +14,7 @@ The supported Node.js line for this candidate is **24.x, minimum 24.11.1** (`>=2
 
 **Keep `DELEGATION_STORAGE=disabled` in production.** The tested Paperclip server has a confirmed ownership race and document-creation deadlocks. More adapter reads and blind retries do not repair those server defects. Full host scheduler/checkout/recovery integration has not been certified. The [integration findings](docs/phase-1-integration-findings-and-phase-2-poc.md) describe the exercised server build, concurrency evidence and rollout restrictions.
 
-The two reports above are included in the npm artifact, so their relative links work without unpublished GitHub files. They are historical evidence for baseline `ae810311fc6f6eee761a5317d239ce1842a1ba13`; their earlier version numbers, package counts and local-state statements describe that investigation, not the current candidate. Earlier coding-agent POC failures do not negate the later successful text-inference smoke test.
+The two reports above are included in the npm artifact, so their relative links work without unpublished GitHub files. They are historical evidence for baseline `ae810311fc6f6eee761a5317d239ce1842a1ba13`; their earlier version numbers, package counts and local-state statements describe that investigation, not the current candidate. Earlier coding-agent POC failures do not negate the later successful text-inference smoke test. The [December compatibility and tool probe](docs/phase-3-compatibility-and-tool-probe.md) records a fresh regression run and the preflight gate for real model tool execution.
 
 ## Supported behavior
 
@@ -23,7 +23,9 @@ The two reports above are included in the npm artifact, so their relative links 
 - Can inspect visible company agents and create one assigned `todo` follow-up for an explicit delegation request, using the run's Paperclip identity.
 - Rejects ambiguous or ineligible assignees and records failed actions as failed execution results.
 
-This is a one-shot adapter. It does not execute model tools, edit files, run commands, hire agents, load runtime skills, or maintain conversation history. The skill files in `Paperclip-skills/` are reference material; they are not delivered at runtime. A generated answer or created follow-up does not prove that the source task was completed.
+The default `inference` mode retains the one-shot behavior. The optional `paperclip_agent` mode adds a bounded model/tool loop, authenticated current-task and roster reads, host-assigned skill access and managed instruction files, and a read-only hire draft. Experimental task delegation, hiring and submit-for-review operations require an explicit verified durable-storage opt-in. It never automatically approves hires or marks tasks done. It does not run arbitrary shell commands, edit project files, execute remote targets, or persist model sessions. The old `Paperclip-skills/` copies are reference material only; the new skill loader reads actual host-authorized runtime sources. A generated answer or created follow-up does not establish task completion.
+
+See the [agent mode and verification guide](docs/paperclip-agent-mode.md) for the workflow, supported tool list, approval behavior and remaining release gates.
 
 ## Completion and action outcomes
 
@@ -67,7 +69,7 @@ Model requests default to a 120-second deadline, Paperclip requests to 30 second
 
 Omit `PAPERCLIP_BASE_URL` to use the host runtime URL; set it explicitly only for a trusted destination override. Both service URLs are validated before inference or company lookup. HTTP is allowed only for loopback (`localhost`, `127.0.0.0/8`, `[::1]`); remote services require HTTPS. Embedded credentials, query strings, fragments and malformed values fail configuration with zero outbound requests. All redirects, including same-origin redirects, are rejected. The clients do not inherit Axios credentials, headers, interceptors or proxies; proxy environment variables are intentionally not used. Configure a direct HTTPS endpoint or trusted gateway where needed.
 
-The model list is a convenience list, not a capability certification. Any configured model must support the selected endpoint; delegation additionally needs reliable JSON planning. No native model tools are offered.
+The model list is a convenience list, not a capability certification. In agent mode, Test Environment now requires a genuine structured tool round trip; a passing text-only model is insufficient.
 
 `ENABLE_PAPERCLIP_ACTIONS=true` permits company lookup; follow-up creation additionally requires the experimental storage opt-in and every ownership/receipt check described above. Keep that storage disabled in production. In a controlled test on a verified compatible host, “tell CTO to review this” can create a task if CTO resolves to one eligible visible agent and Paperclip authorizes the assignment. It does not transfer the original issue. “Hire a CTO” does not create an agent: hiring and approval handling are unimplemented.
 
@@ -75,7 +77,7 @@ Generic prompts such as “Explain how a JavaScript agent works” do not reques
 
 ## Installation and external adapter contract
 
-Use Paperclip's **external adapter** installer with a published package name/version, or a built local checkout. For this unpublished candidate, use the built checkout or install its reviewed tarball in an isolated consumer with `npm install --ignore-scripts /absolute/path/paperclip-ollama-adapter-mavwu-2.0.0.tgz`; this npm command checks package consumption and does not itself register an adapter in Paperclip. The built checkout path remains the documented local host-installer route. Its loader imports the package root and calls `createServerAdapter()`.
+Use Paperclip's **external adapter** installer with a published package name/version, or a built local checkout. For this unpublished candidate, use the built checkout or install its reviewed tarball in an isolated consumer with `npm install --ignore-scripts /absolute/path/paperclip-ollama-adapter-mavwu-2.1.0-rc.1.tgz`; this npm command checks package consumption and does not itself register an adapter in Paperclip. The built checkout path remains the documented local host-installer route. Its loader imports the package root and calls `createServerAdapter()`.
 
 Root exports remain:
 
@@ -132,7 +134,7 @@ Deadlines bound HTTP work and prevent subsequent requests. They are cooperative:
 - Verify the configured model is available, for example with `ollama list`.
 - For a delegation failure, inspect returned action details and Paperclip permissions.
 - For truncated responses, raise the output limit or reduce the request; no completion write occurred.
-- Tool calls are rejected because this adapter has no tool executor.
+- In inference mode tool calls are rejected by design. In agent mode a model must return valid structured tool calls; JSON-like prose and unsupported tools fail.
 - Provider errors retain safe message details and HTTP status. Diagnostic messages are capped at 512 characters; known secrets, sensitive headers/fields and URLs are redacted, and unsafe/oversized content is omitted. Credential classification explicitly separates authentication fields from public sampling settings, so token limits such as `2048` or `1` retain normal output and metadata. Known credential values are also redacted from ordinary logs and invocation metadata, including object keys. Raw response objects and stacks are never used as error messages.
 - Malformed optional issue identifiers are omitted while retaining a valid receipt ID. Required IDs and supplied assignment echoes are validated before reporting delegation; arbitrary provider objects never enter action metadata. See the configuration reference for receipt validation and credential/ID collision handling.
 - For the confirmed server-side ownership/deadlock limitations and current execution-prototype result, see [Phase 1 integration findings and the Phase 2 execution prototype](docs/phase-1-integration-findings-and-phase-2-poc.md).

@@ -60,7 +60,7 @@ function service(base: string, token: string | undefined, timeout: number, timeo
     transformRequest: [data => data === undefined ? undefined : JSON.stringify(data)],
     transformResponse: [parseData],
   });
-  return async (method: "GET" | "POST" | "PUT", route: string, body?: unknown, write = false): Promise<ServiceResponse> => {
+  return async (method: "GET" | "POST" | "PUT" | "PATCH", route: string, body?: unknown, write = false): Promise<ServiceResponse> => {
     const url = `${base}${route}`;
     // Fixed adapter-owned routes must never resolve outside the configured origin.
     if (!route.startsWith("/") || route.startsWith("//") || new URL(url).origin !== new URL(base).origin) throw new ConfigurationError("request destination");
@@ -117,8 +117,11 @@ export function createServiceClients(config: OllamaConfig, authToken?: string, p
     complete(body: unknown) { return model("POST", "/chat/completions", body); },
     listAgents(companyId: string) { requireRunToken(); return paperclip("GET", `/api/companies/${encodeURIComponent(companyId)}/agents`); },
     createIssue(companyId: string, body: unknown) { requireRunToken(); return paperclip("POST", `/api/companies/${encodeURIComponent(companyId)}/issues`, body, true); },
+    requestHire(companyId: string, body: unknown) { requireRunToken(); return paperclip("POST", `/api/companies/${encodeURIComponent(companyId)}/agent-hires`, body, true); },
     getIssue(issueId: string) { requireRunToken(); return paperclip("GET", `/api/issues/${encodeURIComponent(issueId)}`); },
+    patchIssue(issueId: string, body: unknown) { requireRunToken(); return paperclip("PATCH", `/api/issues/${encodeURIComponent(issueId)}`, body, true); },
     getSelf() { requireRunToken(); return paperclip("GET", "/api/agents/me"); },
+    getInboxLite() { requireRunToken(); return paperclip("GET", "/api/agents/me/inbox-lite"); },
     getRun(runId: string) { requireRunToken(); return paperclip("GET", `/api/heartbeat-runs/${encodeURIComponent(runId)}`); },
     getDocument(issueId: string, key: string) { requireRunToken(); return paperclip("GET", `/api/issues/${encodeURIComponent(issueId)}/documents/${encodeURIComponent(key)}`); },
     createDocument(issueId: string, key: string, body: string) {

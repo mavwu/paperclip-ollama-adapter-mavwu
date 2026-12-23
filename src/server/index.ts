@@ -2,10 +2,12 @@ import type { AdapterConfigSchema, ServerAdapterModule } from "@paperclipai/adap
 import { agentConfigurationDoc, defaultSystemPrompt, models, type } from "../metadata.js";
 import { execute } from "./execute.js";
 import { testEnvironment } from "./test.js";
+import { listSkills, syncSkills } from "./skills.js";
 
 function getConfigSchema(): AdapterConfigSchema {
   return {
     fields: [
+      { key: "EXECUTION_MODE", label: "Execution mode", type: "select", options: [{label: "Text inference", value: "inference"}, {label: "Paperclip agent tools (experimental)", value: "paperclip_agent"}], default: "inference", hint: "Agent mode enables bounded structured Paperclip and assigned skill tools. No unrestricted shell or automatic task completion." },
       {
         key: "BASE_URL",
         label: "Ollama Base URL",
@@ -100,6 +102,11 @@ export function createServerAdapter(): ServerAdapterModule {
     models,
     agentConfigurationDoc,
     supportsLocalAgentJwt: true,
+    listSkills,
+    syncSkills,
+    requiresMaterializedRuntimeSkills: true,
+    supportsInstructionsBundle: true,
+    instructionsPathKey: "instructionsFilePath",
     getConfigSchema,
   };
 }

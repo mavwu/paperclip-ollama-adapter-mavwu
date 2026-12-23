@@ -2,6 +2,7 @@ import { defaultSystemPrompt } from "../metadata.js";
 import { isIP } from "node:net";
 
 export interface OllamaConfig {
+  executionMode: "inference" | "paperclip_agent";
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -155,6 +156,8 @@ export function readOllamaConfig(config: Record<string, unknown> = {}, taskOverr
   }
   const rawApiKey = choose(["API_KEY", "apiKey"], "ollama");
   const apiKey = validateBearerCredential(rawApiKey, "API_KEY") ?? "";
+  const executionMode = choose(["EXECUTION_MODE", "executionMode"], "inference");
+  if (executionMode !== "inference" && executionMode !== "paperclip_agent") throw new ConfigurationError("EXECUTION_MODE");
   const delegationStorage = choose(["DELEGATION_STORAGE", "delegationStorage"], "disabled");
   if (delegationStorage !== "disabled" && delegationStorage !== "paperclip_documents_v1") throw new ConfigurationError("DELEGATION_STORAGE");
   let executionTimeoutMs = timeoutValue(choose(["EXECUTION_TIMEOUT_MS", "executionTimeoutMs"], 300_000), "EXECUTION_TIMEOUT_MS");
@@ -164,6 +167,7 @@ export function readOllamaConfig(config: Record<string, unknown> = {}, taskOverr
   if (hostSeconds < 0 || hostSeconds > 86_400 || !Number.isSafeInteger(hostSeconds * 1000)) throw new ConfigurationError("timeoutSec");
   if (hostSeconds > 0) executionTimeoutMs = Math.min(executionTimeoutMs, hostSeconds * 1000);
   return {
+    executionMode,
     baseUrl: validateEndpoint(choose(["BASE_URL", "baseUrl"], "http://localhost:11434/v1"), "BASE_URL"),
     apiKey,
     model: stringValue(choose(["MODEL", "model"], "qwen2.5-coder:1.5b"), "MODEL"),

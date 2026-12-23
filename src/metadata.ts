@@ -27,10 +27,11 @@ export const agentConfigurationDoc = `# Ollama Local
 
 Use this adapter to run Paperclip agents through Ollama's OpenAI-compatible chat completions endpoint.
 
-Use for text inference and explicit follow-up task creation. This adapter does not execute tools, hire agents, load skills, or verify task completion. Use a capable agent runtime for autonomous execution.
+Default text inference remains unchanged. Experimental paperclip_agent mode supports bounded structured Paperclip task and agent tools, assigned skills, and managed AGENTS.md. It does not execute arbitrary shell or workspace edits, maintain persistent model sessions, or automatically mark tasks done. Keep durable writes disabled until real model and host checks pass.
 
 ## Environment variables
 
+- EXECUTION_MODE: inference (default) or paperclip_agent (experimental). Agent mode requires a tool-capable model and the host run JWT.
 - BASE_URL: Model service base URL. Defaults to http://localhost:11434/v1; remote endpoints require HTTPS. URLs cannot include credentials, query strings, or fragments.
 - API_KEY: Model-service bearer token only. Omit for the public ollama placeholder; an explicit empty string omits model authorization. Explicit values are treated as secrets, including ollama. Credentials must be visible ASCII without whitespace and are never trimmed or repaired. Never used as Paperclip identity.
 - MODEL: Any Ollama model name. Defaults to qwen2.5-coder:1.5b
@@ -43,7 +44,7 @@ Use for text inference and explicit follow-up task creation. This adapter does n
 - SYSTEM_PROMPT: Optional system prompt prepended to each request.
 - AUTO_MARK_DONE: Deprecated compatibility setting; defaults to false. Issues are never automatically marked done, even when true, because completion is unverified.
 - PAPERCLIP_BASE_URL: Optional trusted Paperclip API override for agent lookup and follow-up task creation. Otherwise uses host PAPERCLIP_API_URL, then PAPERCLIP_RUNTIME_API_URL, then host/listen-port derivation (localhost:3100 by default).
-- ENABLE_PAPERCLIP_ACTIONS: When true, the adapter can inspect visible agents and create assigned follow-up tasks when asked. Defaults to true.
+- ENABLE_PAPERCLIP_ACTIONS: When true, authorized Paperclip reads and agent tools are available. Writes still require the verified durable-storage opt-in. Defaults to true.
 
 ## Paperclip adapter config
 
@@ -51,8 +52,9 @@ The same values can be provided through adapter config using either uppercase ke
 
 Precedence is explicit adapter config, then its host-resolved env object, then process environment, then defaults. Uppercase aliases win conflicts within each layer. Reserved env.PAPERCLIP_API_URL and env.PAPERCLIP_API_KEY cannot replace host runtime URL or context.authToken. Only TEMPERATURE/temperature and MAX_TOKENS/maxTokens may be overridden by task options. Both service clients reject all redirects and ignore ambient Axios authentication/proxy defaults.
 
-When the host supplies the official optional signal/onCancellationReady/onDispatch fields, the adapter registers cancellation readiness before provider work and reports dispatch immediately before its first HTTP request. Older hosts may omit these fields. Cancellation aborts local HTTP work, not verified remote computation or persisted writes. Action receipts distinguish confirmed, rejected, unknown, and not-attempted persistence. Unknown writes must be inspected before retrying. No automatic retries, independent checkout or completion writes are performed. Explicit non-standard work modes do not permit delegation writes. Host callbacks and transports must cooperate and settle; deadlines prevent additional work but cannot forcibly preempt arbitrary host JavaScript.
+When the host supplies the official optional signal/onCancellationReady/onDispatch fields, the adapter registers cancellation readiness before provider work and reports dispatch immediately before its first HTTP request. Older hosts may omit these fields. Cancellation aborts local HTTP work, not verified remote computation or persisted writes. Action receipts distinguish confirmed, rejected, unknown, and not-attempted persistence. Unknown writes must be inspected before retrying. No automatic retries, independent checkout or automatic done transitions are performed. Experimental agent-mode submission may move an owned task to in_review. Explicit non-standard work modes do not permit delegation writes. Host callbacks and transports must cooperate and settle; deadlines prevent additional work but cannot forcibly preempt arbitrary host JavaScript.
 
+- EXECUTION_MODE or executionMode
 - BASE_URL or baseUrl
 - API_KEY or apiKey
 - MODEL or model

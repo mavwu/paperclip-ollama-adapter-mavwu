@@ -1,4 +1,6 @@
 import "dotenv/config";
+import {randomBytes} from "node:crypto";
+import {runAgentLoop} from "./agent-loop.js";
 import type {
   AdapterEnvironmentCheck,
   AdapterEnvironmentTestContext,
@@ -21,13 +23,24 @@ export async function testEnvironment(
   try {
     const config = readOllamaConfig(context.config);
     // Only supplied credentials are secrets; the implicit "ollama" default is public.
-    control = new ExecutionControl({}, Math.min(config.executionTimeoutMs, 30_000));
-    const clients = createServiceClients(config, undefined, 30_000, control);
+    const probeBudget = config.executionMode === "paperclip_agent" ? 90_000 : 30_000;
+    control = new ExecutionControl({}, Math.min(config.executionTimeoutMs, probeBudget));
+    const target = (context as AdapterEnvironmentTestContext & {executionTarget?: {kind?: string}}).executionTarget;
+    if (config.executionMode === "paperclip_agent" && target && target.kind !== "local") throw new Error("Agent mode does not support remote execution targets.");
+    const clients = createServiceClients(config, undefined, probeBudget, control);
     checks.push({
       code: "ollama_config",
       level: "info",
       message: `Using ${redactKnownSecrets(config.model, secrets)} at ${sanitizeDiagnosticText(config.baseUrl, secrets)}`,
     });
+    if (config.executionMode === "paperclip_agent") {
+      const nonce=randomBytes(6).toString("hex");
+      let actualCalls=0;
+      const result=await runAgentLoop({config:{...config,systemPrompt:"This is an isolated tool diagnostic.",temperature:0,maxTokens:128},prompt:"Call read_probe_code exactly once with no arguments, then return its exact code and nothing else.",providers:[{definitions:[{type:"function",function:{name:"read_probe_code",description:"Read a random synthetic diagnostic code",parameters:{type:"object",properties:{},additionalProperties:false}}}],async invoke(name,args){if(name!=="read_probe_code"||Object.keys(args).length||actualCalls!==0)throw Error("Unexpected probe tool call.");actualCalls++;return {code:nonce};}}],clients,control,secrets,actions:[],onUsage:()=>{}});
+      if(actualCalls!==1||result.toolCalls!==1||result.text.split("\n\nExecution evidence:")[0].trim()!==nonce)throw new Error("The model did not return the actual structured tool result.");
+      checks.push({code:"ollama_tool_probe",level:"info",message:"Structured tool call and tool result round trip succeeded. Paperclip operations and workspace execution are not verified."});
+      return {adapterType:type,status:"pass",checks,testedAt:new Date().toISOString()};
+    }
     const response = await clients.complete(
       {
         model: config.model,
@@ -60,7 +73,7 @@ export async function testEnvironment(
       level: "error",
       message: "Ollama chat completions probe failed.",
       detail: message,
-      hint: "Verify BASE_URL and MODEL, and check the error detail for empty, truncated, refused, or unsupported tool output.",
+      hint: "Verify BASE_URL and MODEL. Agent mode needs a real tool-capable model that returns structured calls and consumes tool results.",
     });
 
     return {

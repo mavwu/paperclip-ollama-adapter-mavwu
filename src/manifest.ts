@@ -5,8 +5,8 @@ import { agentConfigurationDoc, label, models, type } from "./metadata.js";
 export const manifest = {
   name: "paperclip-ollama-adapter-mavwu",
   label,
-  version: "2.0.0",
-  description: "One-shot Paperclip external adapter for Ollama text inference",
+  version: "2.1.0-rc.1",
+  description: "Paperclip external adapter for Ollama text inference and experimental agent tools",
   adapters: [
     {
       type,

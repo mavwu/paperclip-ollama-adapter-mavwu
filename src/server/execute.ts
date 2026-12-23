@@ -16,6 +16,12 @@ import { performance } from "node:perf_hooks";
 import { openDelegation, readCreationMetadata } from "./delegation.js";
 import type { DelegationJournal } from "./delegation.js";
 import { ModelResponseError, readResponseText } from "./response.js";
+import { AgentLoopError, runAgentLoop } from "./agent-loop.js";
+import type { AgentTools } from "./agent-loop.js";
+import { loadSkillContext, loadManagedInstructions } from "./skills.js";
+import { createTaskTools } from "./agent-task-tools.js";
+import { createHireTools } from "./agent-hire.js";
+import { createSubmitTools } from "./agent-submit.js";
 import { collectDiagnosticSecrets, describeError, errorHttpStatus, redactInvocation, redactKnownSecrets, sanitizeDiagnosticText } from "./diagnostics.js";
 
 type JsonObject = Record<string, unknown>;
@@ -720,8 +726,8 @@ export async function execute(context: LifecycleContext): Promise<AdapterExecuti
   let requestingModel = false;
   const stoppedResult = (interruption: ExecutionError) => {
     const writeNote = actions.some(action => action.persistence === "unknown")
-      ? " Issue creation may have persisted; its outcome is unverified. Inspect Paperclip state before retrying."
-      : actions.some(action => action.persistence === "confirmed") ? " A prior issue-creation receipt is preserved; stopping this run does not undo that write." : "";
+      ? " A Paperclip write may have persisted; its outcome is unverified. Inspect Paperclip state before retrying."
+      : actions.some(action => action.persistence === "confirmed") ? " A prior Paperclip write receipt is preserved; stopping this run does not undo that write." : "";
     return executionResult(context, config ?? unconfigured, interruption.message + writeNote,
       interruption.code === "cancelled" ? "cancelled" : interruption.timedOut ? "timed_out" : "failed", actions, usage, interruption.code);
   };
@@ -747,6 +753,61 @@ export async function execute(context: LifecycleContext): Promise<AdapterExecuti
     const clients = createServiceClients(config, context.authToken, undefined, control, context.runId);
     await control.ready();
     let prompt = extractPrompt(context);
+    if (config.executionMode === "paperclip_agent") {
+      // The current executor is server-local HTTP + selected local skill snapshots,
+      // not an SSH/sandbox harness. Reject remote targets rather than bypass them.
+      const target = (context as LifecycleContext & { executionTarget?: {kind?: string} }).executionTarget;
+      if (target && target.kind !== "local") return await finish("Remote execution targets are not supported by this Ollama agent mode. No action was performed.", "failed", "AGENT_REMOTE_TARGET_UNSUPPORTED");
+      if (!config.enablePaperclipActions || !context.authToken) return await finish("Paperclip agent mode requires the host's run-scoped authentication and enabled Paperclip actions.", "failed", "AGENT_AUTH_REQUIRED");
+      // Use latest official wake/assignment rendering where available. Keep the
+      // explicit legacy fallback for older hosts; never treat concatenated text as
+      // write authorization. Fresh runs have no resumable model session.
+      const hostHelpers = await import("@paperclipai/adapter-utils/server-utils") as Record<string, unknown>;
+      if (typeof hostHelpers.hydrateFreshSessionHandoff === "function") {
+        await (hostHelpers.hydrateFreshSessionHandoff as (ctx: LifecycleContext, options: {resumedSession: boolean}) => Promise<void>)(context, {resumedSession:false});
+        control.check();
+      }
+      if (typeof hostHelpers.selectPaperclipPromptSections === "function") {
+        const sections = (hostHelpers.selectPaperclipPromptSections as (ctx: JsonObject, options: {resumedSession: boolean}) => {taskContextNote: string; wakePrompt: string})(context.context, {resumedSession:false});
+        const current = [buildAgentIdentityPrompt(context), sections.wakePrompt, sections.taskContextNote].filter(Boolean).join("\n\n");
+        if(sections.wakePrompt || sections.taskContextNote) prompt = current;
+      } else {
+        const assignment = textFromValue(context.context.paperclipTaskMarkdownAssignment);
+        // Do not silently omit a current-version structured wake on old helpers.
+        if(context.context.paperclipWake && !context.context.paperclipWakeComment) return await finish("This agent wake needs the newer compatible Paperclip adapter-utils package.", "failed", "AGENT_WAKE_CONTRACT_UNSUPPORTED");
+        if(assignment) prompt=[prompt, assignment].join("\n\n");
+      }
+      const skills = await loadSkillContext(context.config);
+      const instructions = await loadManagedInstructions(context.config, context.agent, context.runId);
+      const skillProvider: AgentTools = { definitions: [{type:"function",function:{name:"read_skill",description:"Read an enabled Paperclip skill or reference in bounded chunks. Use exact key from the assigned skill manifest.",parameters:{type:"object",properties:{key:{type:"string",maxLength:200},relativePath:{type:"string",maxLength:240},offset:{type:"integer",minimum:0,maximum:262144}},required:["key"],additionalProperties:false}}}], async invoke(name,args){
+        if(name!=="read_skill"||typeof args.key!=="string")throw new AgentLoopError("AGENT_INVALID_SKILL_TOOL");
+        return {content:await skills.read(args.key,typeof args.relativePath==="string"?args.relativePath:undefined,typeof args.offset==="number"?args.offset:undefined),readOnly:true};
+      }};
+      const explicitDelegation = wantsDelegation(request) && !/\b(?:do not|don.t|never|avoid|only draft|no need to)\s+(?:actually\s+)?(?:assign|delegate|create|tell|ask|handoff)\b/i.test(request);
+      const delegationEnabled=config.delegationStorage==="paperclip_documents_v1" && explicitDelegation;
+      const delegateProvider:AgentTools={definitions:delegationEnabled?[{type:"function",function:{name:"paperclip_delegate_task",description:"Create one assigned child task for an explicitly requested delegation using the source issue's durable safety reservation. No retries after an uncertain result.",parameters:{type:"object",properties:{assignee:{type:"string",maxLength:120},title:{type:"string",maxLength:240},description:{type:"string",maxLength:12000}},required:["assignee","title","description"],additionalProperties:false}}}]:[],async invoke(name,args){
+        if(!delegationEnabled||name!=="paperclip_delegate_task"||typeof args.assignee!=="string"||typeof args.title!=="string"||typeof args.description!=="string")return {success:false,reason:"delegation_not_authorized",persistence:"not_attempted"};
+        const company=readCompanyId(context), source=readIssueId(context);
+        const opened=await openDelegation({storage:config!.delegationStorage,companyId:company,sourceIssueId:source,agentId:context.agent.id,runId:context.runId,request,serviceIdentity:config!.paperclipBaseUrl},clients,secrets,control!);
+        if(opened.action)return opened.action;
+        if(!opened.journal||!company)return {success:false,reason:"delegation_reservation_unavailable",persistence:"not_attempted"};
+        const roster=(await clients.listAgents(company)).data;
+        if(!Array.isArray(roster))return {success:false,reason:"invalid_agent_roster",persistence:"not_attempted"};
+        const agents=roster.filter(row=>isRecord(row)&&row.companyId===company).map(normalizeAgent).filter((row):row is PaperclipAgentSummary=>Boolean(row));
+        const match=findAgentByName(agents,args.assignee,context.agent.id);
+        if(!match.agent)return {success:false,reason:match.reason??"assignee_not_verified",persistence:"not_attempted"};
+        return await createDelegatedIssue(context,clients,match.agent,{shouldDelegate:true,assigneeName:args.assignee,title:args.title,description:args.description},secrets,opened.journal);
+      }};
+      const instructionProvider:AgentTools={definitions:instructions?[{type:"function",function:{name:"read_instruction",description:"Read a relative reference file inside your own host-managed instruction bundle. No other workspace files are available.",parameters:{type:"object",properties:{relativePath:{type:"string",maxLength:240},offset:{type:"integer",minimum:0,maximum:262144}},required:["relativePath"],additionalProperties:false}}}]:[],async invoke(name,args){
+        if(name!=="read_instruction"||typeof args.relativePath!=="string"||!instructions)throw new AgentLoopError("AGENT_INVALID_INSTRUCTION_TOOL");
+        return {content:await loadManagedInstructions(context.config,context.agent,context.runId,{relativePath:args.relativePath,offset:typeof args.offset==="number"?args.offset:undefined}),readOnly:true};
+      }};
+      const providers=[createTaskTools(context,clients),createHireTools(context,config,clients),createSubmitTools(context,config,clients,control,secrets),skillProvider,delegateProvider,instructionProvider];
+      await meta({adapterType:type, command:"ollama-paperclip-agent",env:{MODEL:config.model},context:{provider:"ollama",model:config.model,toolNames:providers.flatMap(p=>p.definitions.map(d=>d.function.name))}});
+      const agentResult=await runAgentLoop({config:{...config,systemPrompt:[config.systemPrompt,instructions].filter(Boolean).join("\n\n")}, prompt:[prompt,skills.manifest].join("\n\n"),providers,clients,control,secrets,actions,onUsage:u=>{usage=u}});
+      usage=agentResult.usage;
+      return await finish(agentResult.text,"response_received");
+    }
     const required = requiresCompanyContext(request) || wantsDelegation(request);
     const workMode = readPath(context, ["context", "paperclipIssue", "workMode"]);
     const jwtScope = readPath(context, ["context", "paperclipAgentJwtScope", "kind"]);
@@ -836,7 +897,7 @@ export async function execute(context: LifecycleContext): Promise<AdapterExecuti
     const status = errorHttpStatus(error);
     let invalidConfiguration = false;
     try { invalidConfiguration = error instanceof ConfigurationError; } catch { /* hostile error object */ }
-    const errorCode = invalidConfiguration ? "INVALID_CONFIGURATION" : ModelResponseError.codeOf(error) ??
+    const errorCode = invalidConfiguration ? "INVALID_CONFIGURATION" : error instanceof AgentLoopError ? error.code : ModelResponseError.codeOf(error) ??
       (requestingModel ? status ? `OLLAMA_ERROR_${status}` : "OLLAMA_CONNECTION_ERROR" : "ADAPTER_EXECUTION_FAILED");
     const text = describeError(error, secrets);
     // Logging failure must not erase the structured failure (or receipts of earlier writes).

@@ -1,7 +1,7 @@
 {
   "name": "paperclip-ollama-adapter-mavwu",
-  "version": "2.0.0",
-  "description": "One-shot Paperclip external adapter for Ollama text inference",
+  "version": "2.1.0-rc.1",
+  "description": "Paperclip external adapter for Ollama text inference and experimental agent tools",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -16,11 +16,13 @@
     "CONFIGURATION.md",
     "CHANGELOG.md",
     "docs/phase-1-integration-findings-and-phase-2-poc.md",
-    "docs/phase-2-live-inference-smoke.md"
+    "docs/phase-2-live-inference-smoke.md",
+    "docs/phase-3-compatibility-and-tool-probe.md",
+    "docs/paperclip-agent-mode.md"
   ],
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test --test-timeout=30000 tests/execute.test.mjs tests/boundaries.test.mjs tests/network.test.mjs tests/diagnostics.test.mjs tests/lifecycle.test.mjs tests/replay.test.mjs",
+    "test": "npm run build && node --test --test-timeout=30000 tests/execute.test.mjs tests/boundaries.test.mjs tests/network.test.mjs tests/diagnostics.test.mjs tests/lifecycle.test.mjs tests/replay.test.mjs tests/tool-capability-smoke.test.mjs tests/agent-loop.test.mjs tests/agent-skills.test.mjs tests/agent-task-tools.test.mjs tests/agent-hire.test.mjs tests/agent-submit.test.mjs tests/agent-execute.test.mjs",
     "test:integration": "npm run build && node scripts/live-smoke.mjs",
     "prepublishOnly": "npm run build"
   },
@@ -35,7 +37,7 @@
   "author": "Alfred Mavwu",
   "license": "MIT",
   "dependencies": {
-    "@paperclipai/adapter-utils": "^2026.609.0",
+    "@paperclipai/adapter-utils": "2026.1221.0",
     "axios": "^1.18.0",
     "dotenv": "^16.6.1"
   },
