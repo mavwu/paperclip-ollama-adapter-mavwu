@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 
 export interface OllamaConfig {
   executionMode: "inference" | "paperclip_agent";
+  sessionMemoryEnabled: boolean;
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -168,6 +169,7 @@ export function readOllamaConfig(config: Record<string, unknown> = {}, taskOverr
   if (hostSeconds > 0) executionTimeoutMs = Math.min(executionTimeoutMs, hostSeconds * 1000);
   return {
     executionMode,
+    sessionMemoryEnabled: booleanValue(choose(["SESSION_MEMORY_ENABLED", "sessionMemoryEnabled"], true), "SESSION_MEMORY_ENABLED"),
     baseUrl: validateEndpoint(choose(["BASE_URL", "baseUrl"], "http://localhost:11434/v1"), "BASE_URL"),
     apiKey,
     model: stringValue(choose(["MODEL", "model"], "qwen2.5-coder:1.5b"), "MODEL"),

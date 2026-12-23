@@ -22,7 +22,7 @@
   ],
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test --test-timeout=30000 tests/execute.test.mjs tests/boundaries.test.mjs tests/network.test.mjs tests/diagnostics.test.mjs tests/lifecycle.test.mjs tests/replay.test.mjs tests/tool-capability-smoke.test.mjs tests/agent-loop.test.mjs tests/agent-skills.test.mjs tests/agent-task-tools.test.mjs tests/agent-hire.test.mjs tests/agent-submit.test.mjs tests/agent-execute.test.mjs",
+    "test": "npm run build && node --test --test-timeout=30000 tests/execute.test.mjs tests/boundaries.test.mjs tests/network.test.mjs tests/diagnostics.test.mjs tests/lifecycle.test.mjs tests/replay.test.mjs tests/tool-capability-smoke.test.mjs tests/agent-loop.test.mjs tests/agent-skills.test.mjs tests/agent-task-tools.test.mjs tests/agent-hire.test.mjs tests/agent-submit.test.mjs tests/agent-execute.test.mjs tests/session-memory.test.mjs",
     "test:integration": "npm run build && node scripts/live-smoke.mjs",
     "prepublishOnly": "npm run build"
   },

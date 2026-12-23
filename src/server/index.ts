@@ -3,10 +3,12 @@ import { agentConfigurationDoc, defaultSystemPrompt, models, type } from "../met
 import { execute } from "./execute.js";
 import { testEnvironment } from "./test.js";
 import { listSkills, syncSkills } from "./skills.js";
+import { sessionCodec, sessionManagement } from "./session-memory.js";
 
 function getConfigSchema(): AdapterConfigSchema {
   return {
     fields: [
+      { key: "SESSION_MEMORY_ENABLED", label: "Task session checkpoints", type: "toggle", default: true, hint: "Agent mode only: remember up to three previous results for the same verified task. Disable to clear on the next run." },
       { key: "EXECUTION_MODE", label: "Execution mode", type: "select", options: [{label: "Text inference", value: "inference"}, {label: "Paperclip agent tools (experimental)", value: "paperclip_agent"}], default: "inference", hint: "Agent mode enables bounded structured Paperclip and assigned skill tools. No unrestricted shell or automatic task completion." },
       {
         key: "BASE_URL",
@@ -102,6 +104,8 @@ export function createServerAdapter(): ServerAdapterModule {
     models,
     agentConfigurationDoc,
     supportsLocalAgentJwt: true,
+    sessionCodec,
+    sessionManagement,
     listSkills,
     syncSkills,
     requiresMaterializedRuntimeSkills: true,

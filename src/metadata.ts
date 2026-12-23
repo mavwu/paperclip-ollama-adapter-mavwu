@@ -27,11 +27,12 @@ export const agentConfigurationDoc = `# Ollama Local
 
 Use this adapter to run Paperclip agents through Ollama's OpenAI-compatible chat completions endpoint.
 
-Default text inference remains unchanged. Experimental paperclip_agent mode supports bounded structured Paperclip task and agent tools, assigned skills, and managed AGENTS.md. It does not execute arbitrary shell or workspace edits, maintain persistent model sessions, or automatically mark tasks done. Keep durable writes disabled until real model and host checks pass.
+Default text inference remains unchanged. Experimental paperclip_agent mode supports bounded structured Paperclip task and agent tools, assigned skills, and managed AGENTS.md. It does not execute arbitrary shell or workspace edits or automatically mark tasks done. Agent mode can preserve bounded, host-stored task checkpoints, not a provider-native persistent conversation. Keep durable writes disabled until real model and host checks pass.
 
 ## Environment variables
 
 - EXECUTION_MODE: inference (default) or paperclip_agent (experimental). Agent mode requires a tool-capable model and the host run JWT.
+- SESSION_MEMORY_ENABLED: true by default in agent mode. Keeps bounded same-task checkpoints; turn off to clear them on the next run. No provider-native sessions or replay.
 - BASE_URL: Model service base URL. Defaults to http://localhost:11434/v1; remote endpoints require HTTPS. URLs cannot include credentials, query strings, or fragments.
 - API_KEY: Model-service bearer token only. Omit for the public ollama placeholder; an explicit empty string omits model authorization. Explicit values are treated as secrets, including ollama. Credentials must be visible ASCII without whitespace and are never trimmed or repaired. Never used as Paperclip identity.
 - MODEL: Any Ollama model name. Defaults to qwen2.5-coder:1.5b
@@ -55,6 +56,7 @@ Precedence is explicit adapter config, then its host-resolved env object, then p
 When the host supplies the official optional signal/onCancellationReady/onDispatch fields, the adapter registers cancellation readiness before provider work and reports dispatch immediately before its first HTTP request. Older hosts may omit these fields. Cancellation aborts local HTTP work, not verified remote computation or persisted writes. Action receipts distinguish confirmed, rejected, unknown, and not-attempted persistence. Unknown writes must be inspected before retrying. No automatic retries, independent checkout or automatic done transitions are performed. Experimental agent-mode submission may move an owned task to in_review. Explicit non-standard work modes do not permit delegation writes. Host callbacks and transports must cooperate and settle; deadlines prevent additional work but cannot forcibly preempt arbitrary host JavaScript.
 
 - EXECUTION_MODE or executionMode
+- SESSION_MEMORY_ENABLED or sessionMemoryEnabled
 - BASE_URL or baseUrl
 - API_KEY or apiKey
 - MODEL or model

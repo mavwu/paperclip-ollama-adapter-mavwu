@@ -1,4 +1,5 @@
 import { constants } from "node:fs";
+import {createHash} from "node:crypto";
 import { lstat, realpath, open } from "node:fs/promises";
 import path from "node:path";
 import { homedir } from "node:os";
@@ -121,6 +122,7 @@ async function loadFile(root: string, relativePath: string): Promise<string> {
 const manifestLine = (key: string, enabled: boolean, missing: boolean) => `- ${key}: ${enabled ? missing ? "enabled but unavailable" : "enabled; read with read_skill" : "installed, not enabled for this agent"}`;
 export interface LoadedSkillContext {
   manifest: string;
+  fingerprint: string;
   read: (key: string, relativePath?: string, offset?: number) => Promise<string>;
 }
 export async function loadSkillContext(config: Record<string, unknown>): Promise<LoadedSkillContext> {
@@ -128,11 +130,12 @@ export async function loadSkillContext(config: Record<string, unknown>): Promise
   const desired = new Set(select(config, entries));
   const available = new Map<string, Entry>();
   const lines: string[] = [];
+  const fingerprints: string[] = [];
   // Prove SKILL.md exists and is bounded before advertising a readable skill.
   for (const e of entries) {
     let missing = e.sourceStatus === "missing";
     if (desired.has(e.key) && !missing) {
-      try { await loadFile(e.source, "SKILL.md"); }
+      try { const body = await loadFile(e.source, "SKILL.md"); fingerprints.push(`${e.key}:${e.versionId??"unknown"}:${createHash("sha256").update(body).digest("hex")}`); }
       catch { missing = true; }
     }
     if (desired.has(e.key) && missing && e.required) throw new Error(`REQUIRED_SKILL_UNAVAILABLE: ${e.key}`);
@@ -141,7 +144,8 @@ export async function loadSkillContext(config: Record<string, unknown>): Promise
   }
   for (const key of desired) if (!entries.some(e => e.key === key)) lines.push(manifestLine(key, true, true));
   const manifest = ["Company skill library (read-only, scoped to this run):", ...(lines.length ? lines.sort() : ["No company skill source was supplied for this run."]), "Use read_skill with an exact enabled key, an optional relative path (default SKILL.md), and optional offset. Skills describe procedures but do not grant any tool or API permission."].join("\n");
-  return { manifest, read: async (key, relativePath = "SKILL.md", offset = 0) => {
+  const fingerprint=createHash("sha256").update(JSON.stringify([manifest,fingerprints.sort()])).digest("hex");
+  return { manifest, fingerprint, read: async (key, relativePath = "SKILL.md", offset = 0) => {
     const entry = available.get(key);
     if (!entry) throw new Error("SKILL_NOT_ENABLED_OR_UNAVAILABLE");
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > MAX_FILE_BYTES) throw new Error("INVALID_SKILL_OFFSET");

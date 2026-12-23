@@ -15,6 +15,7 @@ The historical outcome and action details below describe the default inference m
 | Variable | camelCase | Default |
 | --- | --- | --- |
 | `EXECUTION_MODE` | `executionMode` | `inference` (`paperclip_agent` opts into bounded tools) |
+| `SESSION_MEMORY_ENABLED` | `sessionMemoryEnabled` | `true` (agent mode only; opt out to clear on next run) |
 | `BASE_URL` | `baseUrl` | `http://localhost:11434/v1` |
 | `API_KEY` | `apiKey` | `ollama` |
 | `MODEL` | `model` | `qwen2.5-coder:1.5b` |

@@ -22,6 +22,8 @@ import { loadSkillContext, loadManagedInstructions } from "./skills.js";
 import { createTaskTools } from "./agent-task-tools.js";
 import { createHireTools } from "./agent-hire.js";
 import { createSubmitTools } from "./agent-submit.js";
+import {openSessionMemory,attachSessionMemory} from "./session-memory.js";
+import type {SessionMemory} from "./session-memory.js";
 import { collectDiagnosticSecrets, describeError, errorHttpStatus, redactInvocation, redactKnownSecrets, sanitizeDiagnosticText } from "./diagnostics.js";
 
 type JsonObject = Record<string, unknown>;
@@ -724,12 +726,14 @@ export async function execute(context: LifecycleContext): Promise<AdapterExecuti
   const meta: AdapterExecutionContext["onMeta"] = async value => { control?.check(); await context.onMeta?.(redactInvocation(value, secrets)); control?.check(); };
   let usage: UsageSummary | undefined;
   let requestingModel = false;
+  let memoryState: SessionMemory | null = null;
+  const withMemory = (result: AdapterExecutionResult) => config?.executionMode === "paperclip_agent" ? attachSessionMemory(result,memoryState) : result;
   const stoppedResult = (interruption: ExecutionError) => {
     const writeNote = actions.some(action => action.persistence === "unknown")
       ? " A Paperclip write may have persisted; its outcome is unverified. Inspect Paperclip state before retrying."
       : actions.some(action => action.persistence === "confirmed") ? " A prior Paperclip write receipt is preserved; stopping this run does not undo that write." : "";
-    return executionResult(context, config ?? unconfigured, interruption.message + writeNote,
-      interruption.code === "cancelled" ? "cancelled" : interruption.timedOut ? "timed_out" : "failed", actions, usage, interruption.code);
+    return withMemory(executionResult(context, config ?? unconfigured, interruption.message + writeNote,
+      interruption.code === "cancelled" ? "cancelled" : interruption.timedOut ? "timed_out" : "failed", actions, usage, interruption.code));
   };
   const finish = async (text: string, outcome: "response_received" | "delegated" | "failed", errorCode?: string) => {
     control?.check();
@@ -742,7 +746,7 @@ export async function execute(context: LifecycleContext): Promise<AdapterExecuti
     await log("stdout", `[paperclip-ollama-adapter] disposition ${JSON.stringify(result.resultJson?.disposition)}`);
     await log(outcome === "failed" ? "stderr" : "stdout", text);
     control?.check();
-    return result;
+    return withMemory(result);
   };
 
   try {
@@ -779,6 +783,8 @@ export async function execute(context: LifecycleContext): Promise<AdapterExecuti
       }
       const skills = await loadSkillContext(context.config);
       const instructions = await loadManagedInstructions(context.config, context.agent, context.runId);
+      const memory = await openSessionMemory(context,config,clients,control,{instructions,skills:skills.fingerprint},secrets);
+      memoryState = memory.prior;
       const skillProvider: AgentTools = { definitions: [{type:"function",function:{name:"read_skill",description:"Read an enabled Paperclip skill or reference in bounded chunks. Use exact key from the assigned skill manifest.",parameters:{type:"object",properties:{key:{type:"string",maxLength:200},relativePath:{type:"string",maxLength:240},offset:{type:"integer",minimum:0,maximum:262144}},required:["key"],additionalProperties:false}}}], async invoke(name,args){
         if(name!=="read_skill"||typeof args.key!=="string")throw new AgentLoopError("AGENT_INVALID_SKILL_TOOL");
         return {content:await skills.read(args.key,typeof args.relativePath==="string"?args.relativePath:undefined,typeof args.offset==="number"?args.offset:undefined),readOnly:true};
@@ -804,9 +810,13 @@ export async function execute(context: LifecycleContext): Promise<AdapterExecuti
       }};
       const providers=[createTaskTools(context,clients),createHireTools(context,config,clients),createSubmitTools(context,config,clients,control,secrets),skillProvider,delegateProvider,instructionProvider];
       await meta({adapterType:type, command:"ollama-paperclip-agent",env:{MODEL:config.model},context:{provider:"ollama",model:config.model,toolNames:providers.flatMap(p=>p.definitions.map(d=>d.function.name))}});
-      const agentResult=await runAgentLoop({config:{...config,systemPrompt:[config.systemPrompt,instructions].filter(Boolean).join("\n\n")}, prompt:[prompt,skills.manifest].join("\n\n"),providers,clients,control,secrets,actions,onUsage:u=>{usage=u}});
+      const agentResult=await runAgentLoop({config:{...config,systemPrompt:[config.systemPrompt,instructions].filter(Boolean).join("\n\n")}, prompt:[prompt,skills.manifest,memory.prompt].filter(Boolean).join("\n\n"),providers,clients,control,secrets,actions,onUsage:u=>{usage=u}});
       usage=agentResult.usage;
-      return await finish(agentResult.text,"response_received");
+      const result=await finish(agentResult.text,"response_received");
+      // Only checkpoint after final logging/host callbacks settled successfully.
+      control.check();
+      memoryState=memory.complete(agentResult.text, actions);
+      return attachSessionMemory(result,memoryState);
     }
     const required = requiresCompanyContext(request) || wantsDelegation(request);
     const workMode = readPath(context, ["context", "paperclipIssue", "workMode"]);
@@ -903,7 +913,7 @@ export async function execute(context: LifecycleContext): Promise<AdapterExecuti
     // Logging failure must not erase the structured failure (or receipts of earlier writes).
     try { await log("stderr", `Adapter error [${errorCode}]: ${text}`); } catch { /* result remains authoritative */ }
     if (control?.error) return stoppedResult(control.error);
-    return executionResult(context, config ?? unconfigured, text, "failed", actions, usage, errorCode);
+    return withMemory(executionResult(context, config ?? unconfigured, text, "failed", actions, usage, errorCode));
   } finally {
     control?.dispose();
   }

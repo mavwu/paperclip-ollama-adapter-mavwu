@@ -31,3 +31,12 @@ test('agent loop requests hire via official route, records pending approval, the
  if(url.endsWith('/issues/'+ids.issue)){if(c.method==='get')return issue;if(c.method==='patch'){patches++;assert.equal(b.status,'in_review');return {...issue,status:'in_review',comment:{id:comment,issueId:ids.issue,authorAgentId:ids.agent,createdByRunId:ids.run,body:b.comment}}}}throw Error('Unexpected network destination')},()=>adapter.execute(context));
  assert.equal(result.exitCode,0,JSON.stringify(result));assert.equal(posts,1);assert.equal(patches,1);assert.equal(result.resultJson.workflowCompleted,false);assert.equal(result.resultJson.actions[0].approvalId,approval);assert.equal(result.resultJson.actions[1].commentId,comment);assert.match(result.summary,/2 confirmed Paperclip write/);
 });
+
+test('actual adapter resumes host-persisted scoped checkpoint on next heartbeat, without replaying tools',async()=>{
+ const adapter=createServerAdapter();const nextRun='00000000-0000-4000-8000-000000000029';
+ let phase=0,posts=0;let activeRun=ids.run;
+ const transport=(c,b)=>{if(c.url.endsWith('/agents/me'))return {id:ids.agent,companyId:ids.company,status:'running'};if(c.url.endsWith('/heartbeat-runs/'+activeRun))return {id:activeRun,companyId:ids.company,agentId:ids.agent,status:'running',scopeKind:'issue',issueId:ids.issue};if(c.url.endsWith('/chat/completions')){phase++;posts++;if(phase===1)return final('First run researched the map');assert.match(JSON.stringify(b.messages),/Previous run checkpoints/);assert.match(JSON.stringify(b.messages),/First run researched the map/);return final('Second run continued the research');}throw Error('Unexpected request')};
+ const firstRun=await mockTransport(transport,()=>adapter.execute(ctx()));assert.equal(firstRun.exitCode,0,JSON.stringify(firstRun));assert.ok(firstRun.sessionParams);assert.equal(firstRun.sessionParams.runs,1);
+ const second=ctx();second.runId=nextRun;second.runtime.sessionParams=adapter.sessionCodec.deserialize(adapter.sessionCodec.serialize(firstRun.sessionParams));second.runtime.sessionId=firstRun.sessionId;second.context.prompt='Continue your research';activeRun=nextRun;
+ const result=await mockTransport(transport,()=>adapter.execute(second));assert.equal(result.exitCode,0,JSON.stringify(result));assert.equal(result.sessionParams.runs,2);assert.equal(result.sessionId,firstRun.sessionId);assert.equal(posts,2);assert.deepEqual(result.resultJson.actions,[]);
+});
