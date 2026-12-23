@@ -3,6 +3,7 @@ import { agentConfigurationDoc, defaultSystemPrompt, models, type } from "../met
 import { execute } from "./execute.js";
 import { testEnvironment } from "./test.js";
 import { listSkills, syncSkills } from "./skills.js";
+import { listModels } from "./model-discovery.js";
 import { sessionCodec, sessionManagement } from "./session-memory.js";
 
 function getConfigSchema(): AdapterConfigSchema {
@@ -31,7 +32,7 @@ function getConfigSchema(): AdapterConfigSchema {
         default: "qwen2.5-coder:1.5b",
         required: true,
         options: models.map((model) => ({ label: model.label, value: model.id })),
-        hint: "Pick a known model or type any model name available in Ollama.",
+        hint: "The host model list discovers models using its configured process endpoint; type a model for a different agent endpoint. Test Environment verifies the selected model.",
       },
       {
         key: "TEMPERATURE",
@@ -102,6 +103,8 @@ export function createServerAdapter(): ServerAdapterModule {
     execute,
     testEnvironment,
     models,
+    listModels,
+    refreshModels: listModels,
     agentConfigurationDoc,
     supportsLocalAgentJwt: true,
     sessionCodec,

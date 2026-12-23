@@ -27,6 +27,23 @@ The default `inference` mode retains the one-shot behavior. The optional `paperc
 
 See the [agent mode and verification guide](docs/paperclip-agent-mode.md) for the workflow, supported tool list, approval behavior and remaining release gates.
 
+## Model discovery and diagnostics
+
+Paperclip's model discovery and refresh hooks query the host process's configured Ollama endpoint (`GET /v1/models`); no inference or download starts. If discovery fails, the built-in suggestions are labelled **unverified**. A successful empty inventory remains empty. Paperclip's hooks do not receive an individual agent's configuration, so use the editable model field and **Test Environment** for a different endpoint. Ollama Cloud or a compatible gateway may return a provider catalog rather than installed local weights.
+
+For agent mode, Test Environment exchanges a randomly generated synthetic tool result with the configured model. A single pass proves one structured call/result exchange, not general autonomy. An explicit source-checkout benchmark repeats this challenge three times per selected model, sequentially, with no Paperclip requests:
+
+```bash
+npm run models:check
+npm run models:check -- qwen3:4b-instruct
+```
+
+The first command lists models only. The second runs three trials for an exact listed model (up to three model names may be supplied). Use a local Ollama instance with cloud features disabled; the benchmark rejects conventional cloud names, does not download models, and exits nonzero if any trial fails. A 3/3 result is a small smoke test, not proof of reliability for arbitrary tool schemas or tasks.
+
+Runs include structured `resultJson.runtimeDiagnostics` and a compact diagnostic log on normal completion. The report measures end-to-end duration, model/Paperclip request counts and elapsed time, categorized request failures, provider-reported token counts/completeness, and adapter-process RSS. Output tokens per model second includes network and prompt time; it is not raw decoding speed. RSS measures the adapter process, **not** model memory. An explicit successful Test Environment on a canonical loopback Ollama endpoint can additionally report that model's loaded size, GPU allocation, and context length when available via `GET /api/ps`. Unavailable counts are not estimated. Normal runs make no additional diagnostics requests, and no model prompt, tool output, credentials or raw errors are included in the new metrics.
+
+References: [Model inventory](https://docs.ollama.com/api/openai-models), [Running models](https://docs.ollama.com/api/ps). Live host UI integration and real model capability checks remain outstanding.
+
 ## Completion and action outcomes
 
 The adapter never automatically marks an issue `done`. `AUTO_MARK_DONE` now defaults to `false` and remains accepted as a deprecated compatibility setting. Even an existing `true` value cannot close an issue: the adapter has no verified-completion mechanism.

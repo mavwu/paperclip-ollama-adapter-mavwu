@@ -3,6 +3,7 @@
 ## 2.1.0-rc.1 — 23 December 2026 (unpublished)
 
 - Add an opt-in bounded Paperclip agent tool loop, authenticated task/org reads, company skill selection and read-only managed instructions, including AGENTS.md and scoped references.
+- Add dynamic provider model discovery and refresh, explicit three-trial tool checks, runtime request/token metrics and optional local loaded-model memory inspection. No extra calls during normal execution.
 - Add task-scoped session checkpoints via Paperclip’s session codec (bounded summaries, verified receipts, no tool replay).
 - Add experimental approved hire requests, child delegation and task review submission behind the existing verified durable-storage gate. Writes remain disabled by default; no automatic approval or done transition.
 - Pin adapter-utils 2026.1221.0, verify 536 deterministic tests and the actual pinned core skill documents, and check clean consumer imports. Real Ollama model and live Paperclip integration remain release gates.

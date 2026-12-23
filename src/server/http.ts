@@ -1,4 +1,6 @@
 import axios from "axios";
+import { performance } from "node:perf_hooks";
+import type { RequestObserver } from "./runtime-metrics.js";
 import { Agent as HttpAgent } from "node:http";
 import { Agent as HttpsAgent } from "node:https";
 import type { AxiosResponse } from "axios";
@@ -42,7 +44,7 @@ function parseData(data: unknown): unknown {
 
 // Each instance owns its origin and credential. Callers cannot supply arbitrary
 // URLs, headers, auth, proxies, or transport options through a task/model body.
-function service(base: string, token: string | undefined, timeout: number, timeoutCode: "MODEL_REQUEST_TIMEOUT" | "PAPERCLIP_REQUEST_TIMEOUT", control?: ExecutionControl, runId?: string) {
+function service(base: string, token: string | undefined, timeout: number, timeoutCode: "MODEL_REQUEST_TIMEOUT" | "PAPERCLIP_REQUEST_TIMEOUT", control?: ExecutionControl, runId?: string, observer?: RequestObserver) {
   // Construct from explicit defaults instead of inheriting ambient Axios auth,
   // headers, params, interceptors or proxy configuration. Keep the mock transport
   // seam used by deterministic tests; production always uses Node's HTTP adapter.
@@ -67,6 +69,9 @@ function service(base: string, token: string | undefined, timeout: number, timeo
     const request = requestControl(timeout, timeoutCode, control);
     let attempted = false;
     let received: AxiosResponse | undefined;
+    let observedError: unknown;
+    let succeeded = false;
+    const startedAt = performance.now();
     const checked = (response: AxiosResponse) => {
       if (response.status >= 300 && response.status < 400) throw new HttpResponseError(response.status, { message: "Redirects are disabled for authenticated service requests." });
       if (response.status < 200 || response.status >= 300) throw new HttpResponseError(response.status, response.data);
@@ -82,39 +87,46 @@ function service(base: string, token: string | undefined, timeout: number, timeo
       request.check();
       attempted = true;
       const response = await client.request({
-        method, url, data: body, timeout: request.timeoutMs, signal: request.signal,
+        method, url, data: body, ...(method === "GET" && (route === "/models" || route === "/api/ps") ? { maxContentLength: 1024 * 1024 } : {}), timeout: request.timeoutMs, signal: request.signal,
         // Capture observed write responses before Axios checks cancellation again.
         // A later stop must not erase an already received authoritative receipt.
         adapter: async config => { const response = await transport(config); received = response; return response; },
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(runId ? { "X-Paperclip-Run-Id": runId } : {}) },
       });
-      if (write) return observedWrite(response);
+      if (write) { const result = observedWrite(response); succeeded = true; return result; }
       request.check();
-      return checked(response);
+      const result = checked(response); succeeded = true; return result;
     } catch (error) {
       if (write && received) {
-        try { return observedWrite({ ...received, data: parseData(received.data) }); } catch (observedError) { error = observedError; }
+        try { const result = observedWrite({ ...received, data: parseData(received.data) }); succeeded = true; return result; } catch (writeError) { error = writeError; }
       }
       const failure = request.failure(error);
+      observedError = failure;
       if (write) throw new WriteRequestError(error, attempted, executionError(failure));
       throw failure;
-    } finally { request.dispose(); }
+    } finally {
+      request.dispose();
+      if (attempted && observer) {
+        try { observer({service: timeoutCode === "MODEL_REQUEST_TIMEOUT" ? "model" : "paperclip", elapsedMs: performance.now()-startedAt, success:succeeded, data: succeeded ? parseData(received?.data) : undefined, error: observedError}); } catch { /* Observability cannot alter an execution or write receipt. */ }
+      }
+    }
   };
 }
 
-export function createServiceClients(config: OllamaConfig, authToken?: string, probeTimeout?: number, control?: ExecutionControl, runId?: string) {
+export function createServiceClients(config: OllamaConfig, authToken?: string, probeTimeout?: number, control?: ExecutionControl, runId?: string, observer?: RequestObserver) {
   // Validate both destinations and credentials before constructing any request.
   const modelBase = validateEndpoint(config.baseUrl, "BASE_URL");
   const paperclipBase = validateEndpoint(config.paperclipBaseUrl, "PAPERCLIP_BASE_URL");
   const modelKey = validateBearerCredential(config.apiKey, "API_KEY");
   const runToken = validateBearerCredential(authToken, "run authentication");
-  const model = service(modelBase, modelKey, Math.min(config.modelRequestTimeoutMs, probeTimeout ?? config.modelRequestTimeoutMs), "MODEL_REQUEST_TIMEOUT", control);
-  const paperclip = service(paperclipBase, runToken, config.paperclipRequestTimeoutMs, "PAPERCLIP_REQUEST_TIMEOUT", control, validateBearerCredential(runId, "run identity"));
+  const model = service(modelBase, modelKey, Math.min(config.modelRequestTimeoutMs, probeTimeout ?? config.modelRequestTimeoutMs), "MODEL_REQUEST_TIMEOUT", control, undefined, observer);
+  const paperclip = service(paperclipBase, runToken, config.paperclipRequestTimeoutMs, "PAPERCLIP_REQUEST_TIMEOUT", control, validateBearerCredential(runId, "run identity"), observer);
   function requireRunToken() {
     if (!runToken) throw new Error("missing_auth_token");
   }
   return {
     complete(body: unknown) { return model("POST", "/chat/completions", body); },
+    listModels() { return model("GET", "/models"); },
     listAgents(companyId: string) { requireRunToken(); return paperclip("GET", `/api/companies/${encodeURIComponent(companyId)}/agents`); },
     createIssue(companyId: string, body: unknown) { requireRunToken(); return paperclip("POST", `/api/companies/${encodeURIComponent(companyId)}/issues`, body, true); },
     requestHire(companyId: string, body: unknown) { requireRunToken(); return paperclip("POST", `/api/companies/${encodeURIComponent(companyId)}/agent-hires`, body, true); },
@@ -134,3 +146,12 @@ export function createServiceClients(config: OllamaConfig, authToken?: string, p
 }
 
 export type ServiceClients = ReturnType<typeof createServiceClients>;
+
+// Native memory inspection is restricted to canonical local Ollama endpoints.
+// It never guesses a sibling URL on an arbitrary gateway or passes a Paperclip JWT.
+export async function inspectLocalRunningModels(config: OllamaConfig, control: ExecutionControl) {
+  const url = new URL(validateEndpoint(config.baseUrl, "BASE_URL"));
+  const loopback = url.hostname === "localhost" || url.hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(url.hostname);
+  if (!loopback || url.pathname !== "/v1") return undefined;
+  return service(url.origin, validateBearerCredential(config.apiKey,"API_KEY"), Math.min(3000, config.modelRequestTimeoutMs), "MODEL_REQUEST_TIMEOUT", control)("GET","/api/ps");
+}

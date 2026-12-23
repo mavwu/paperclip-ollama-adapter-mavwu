@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { appendModelDiagnostics } from "./model-discovery.js";
+import { RuntimeMetrics } from "./runtime-metrics.js";
 import {randomBytes} from "node:crypto";
 import {runAgentLoop} from "./agent-loop.js";
 import type {
@@ -19,6 +21,7 @@ export async function testEnvironment(
   const secrets = collectDiagnosticSecrets(process.env, context.config);
   const checks: AdapterEnvironmentCheck[] = [];
   let control: ExecutionControl | undefined;
+  const metrics = new RuntimeMetrics();
 
   try {
     const config = readOllamaConfig(context.config);
@@ -27,7 +30,7 @@ export async function testEnvironment(
     control = new ExecutionControl({}, Math.min(config.executionTimeoutMs, probeBudget));
     const target = (context as AdapterEnvironmentTestContext & {executionTarget?: {kind?: string}}).executionTarget;
     if (config.executionMode === "paperclip_agent" && target && target.kind !== "local") throw new Error("Agent mode does not support remote execution targets.");
-    const clients = createServiceClients(config, undefined, probeBudget, control);
+    const clients = createServiceClients(config, undefined, probeBudget, control, undefined, metrics.observe);
     checks.push({
       code: "ollama_config",
       level: "info",
@@ -39,6 +42,8 @@ export async function testEnvironment(
       const result=await runAgentLoop({config:{...config,systemPrompt:"This is an isolated tool diagnostic.",temperature:0,maxTokens:128},prompt:"Call read_probe_code exactly once with no arguments, then return its exact code and nothing else.",providers:[{definitions:[{type:"function",function:{name:"read_probe_code",description:"Read a random synthetic diagnostic code",parameters:{type:"object",properties:{},additionalProperties:false}}}],async invoke(name,args){if(name!=="read_probe_code"||Object.keys(args).length||actualCalls!==0)throw Error("Unexpected probe tool call.");actualCalls++;return {code:nonce};}}],clients,control,secrets,actions:[],onUsage:()=>{}});
       if(actualCalls!==1||result.toolCalls!==1||result.text.split("\n\nExecution evidence:")[0].trim()!==nonce)throw new Error("The model did not return the actual structured tool result.");
       checks.push({code:"ollama_tool_probe",level:"info",message:"Structured tool call and tool result round trip succeeded. Paperclip operations and workspace execution are not verified."});
+      checks.push({code:"ollama_probe_metrics",level:"info",message:"Measured model probe runtime.",detail:JSON.stringify(metrics.snapshot())});
+      await appendModelDiagnostics(config,control,secrets,checks);
       return {adapterType:type,status:"pass",checks,testedAt:new Date().toISOString()};
     }
     const response = await clients.complete(
@@ -60,6 +65,8 @@ export async function testEnvironment(
       detail: `HTTP ${response.status}`,
     });
 
+    checks.push({code:"ollama_probe_metrics",level:"info",message:"Measured model probe runtime.",detail:JSON.stringify(metrics.snapshot())});
+    await appendModelDiagnostics(config,control,secrets,checks);
     return {
       adapterType: type,
       status: "pass",

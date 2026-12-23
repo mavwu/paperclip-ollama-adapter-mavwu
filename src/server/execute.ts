@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RuntimeMetrics } from "./runtime-metrics.js";
 import type {
   AdapterExecutionContext,
   AdapterExecutionResult,
@@ -716,6 +717,7 @@ function executionResult(
 
 export async function execute(context: LifecycleContext): Promise<AdapterExecutionResult> {
   const startedAt = performance.now();
+  const metrics = new RuntimeMetrics();
   let control: ExecutionControl | undefined;
   let config: OllamaConfig | undefined;
   const unconfigured = { model: "unconfigured", autoMarkDone: false };
@@ -727,7 +729,10 @@ export async function execute(context: LifecycleContext): Promise<AdapterExecuti
   let usage: UsageSummary | undefined;
   let requestingModel = false;
   let memoryState: SessionMemory | null = null;
-  const withMemory = (result: AdapterExecutionResult) => config?.executionMode === "paperclip_agent" ? attachSessionMemory(result,memoryState) : result;
+  const withMemory = (result: AdapterExecutionResult) => {
+    if (result.resultJson) result.resultJson.runtimeDiagnostics = metrics.snapshot(result.errorCode);
+    return config?.executionMode === "paperclip_agent" ? attachSessionMemory(result,memoryState) : result;
+  };
   const stoppedResult = (interruption: ExecutionError) => {
     const writeNote = actions.some(action => action.persistence === "unknown")
       ? " A Paperclip write may have persisted; its outcome is unverified. Inspect Paperclip state before retrying."
@@ -743,6 +748,7 @@ export async function execute(context: LifecycleContext): Promise<AdapterExecuti
     if (outcome === "failed") text = sanitizeDiagnosticText(text, secrets);
     const result = executionResult(context, config ?? unconfigured, text, outcome, actions, usage, errorCode);
     if (actions.length > 0) await log("stdout", `[paperclip-ollama-adapter] actions ${JSON.stringify({ actions })}`);
+    await log("stdout", `[paperclip-ollama-adapter] runtime diagnostics ${JSON.stringify(metrics.snapshot(errorCode))}`);
     await log("stdout", `[paperclip-ollama-adapter] disposition ${JSON.stringify(result.resultJson?.disposition)}`);
     await log(outcome === "failed" ? "stderr" : "stdout", text);
     control?.check();
@@ -754,7 +760,7 @@ export async function execute(context: LifecycleContext): Promise<AdapterExecuti
     control = new ExecutionControl(context, config.executionTimeoutMs, startedAt);
     // Secrets come from supplied config/environment/token values above. The
     // implicit public "ollama" placeholder is not a secret; explicit keys are.
-    const clients = createServiceClients(config, context.authToken, undefined, control, context.runId);
+    const clients = createServiceClients(config, context.authToken, undefined, control, context.runId, metrics.observe);
     await control.ready();
     let prompt = extractPrompt(context);
     if (config.executionMode === "paperclip_agent") {

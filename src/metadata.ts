@@ -29,6 +29,8 @@ Use this adapter to run Paperclip agents through Ollama's OpenAI-compatible chat
 
 Default text inference remains unchanged. Experimental paperclip_agent mode supports bounded structured Paperclip task and agent tools, assigned skills, and managed AGENTS.md. It does not execute arbitrary shell or workspace edits or automatically mark tasks done. Agent mode can preserve bounded, host-stored task checkpoints, not a provider-native persistent conversation. Keep durable writes disabled until real model and host checks pass.
 
+Model list/refresh discovers models through the host process endpoint, not per-agent configuration. Test Environment verifies the selected model, reports measured probe timing and available local Ollama resource data. Normal executions include structured runtime diagnostics without additional provider requests. A discovered model is not necessarily tool-capable.
+
 ## Environment variables
 
 - EXECUTION_MODE: inference (default) or paperclip_agent (experimental). Agent mode requires a tool-capable model and the host run JWT.
